@@ -1,0 +1,151 @@
+{
+  "name": "نظام العملاء - رد آلي سوري + واتساب",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "customer-intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "استقبال البيانات",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "customer-intake-hook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ✅ التحقق من البيانات الواردة ومنعها من الدخول ناقصة\nconst body = $input.first().json.body || $input.first().json;\n\nconst name    = (body.name    || '').toString().trim();\nconst phone   = (body.phone   || '').toString().trim();\nconst message = (body.message || '').toString().trim();\nconst email   = (body.email   || '').toString().trim();\n\n// التحقق الصارم\nconst errors = [];\nif (!name)              errors.push('الاسم مطلوب');\nif (!phone)             errors.push('رقم الهاتف مطلوب');\nif (!/^\\+?[0-9]{7,15}$/.test(phone.replace(/\\s/g,''))) errors.push('رقم الهاتف غير صحيح');\nif (!message)           errors.push('الرسالة مطلوبة');\n\nif (errors.length > 0) {\n  throw new Error('بيانات ناقصة: ' + errors.join(' | '));\n}\n\n// تنظيف رقم الهاتف وتوحيده\nlet cleanPhone = phone.replace(/[^0-9+]/g, '');\nif (!cleanPhone.startsWith('+')) {\n  // إضافة مفتاح سوريا افتراضياً إن لم يكن\n  if (cleanPhone.startsWith('09') || cleanPhone.startsWith('9')) {\n    cleanPhone = '+963' + cleanPhone.replace(/^0/, '');\n  }\n}\n\nconst timestamp = new Date().toISOString();\nconst customerId = 'CUS-' + Date.now();\n\nreturn [{\n  json: {\n    customerId,\n    name,\n    phone: cleanPhone,\n    email,\n    message,\n    timestamp,\n    status: 'new',\n    source: body.source || 'web'\n  }\n}];"
+      },
+      "id": "validate-data",
+      "name": "التحقق وتنظيف البيانات",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": { "__rl": true, "value": "YOUR_GOOGLE_SHEET_ID", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "العملاء", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "customerId":  "={{ $json.customerId }}",
+            "name":        "={{ $json.name }}",
+            "phone":       "={{ $json.phone }}",
+            "email":       "={{ $json.email }}",
+            "message":     "={{ $json.message }}",
+            "timestamp":   "={{ $json.timestamp }}",
+            "status":      "={{ $json.status }}",
+            "source":      "={{ $json.source }}"
+          }
+        },
+        "matchingColumns": ["customerId"],
+        "options": {}
+      },
+      "id": "save-to-sheets",
+      "name": "حفظ بيانات العميل",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ✅ بناء الرد الآلي بلهجة سورية طبيعية\nconst { name, message, customerId, phone } = $input.first().json;\n\n// قاموس ردود حسب الكلمات المفتاحية\nconst lowerMsg = message.toLowerCase();\n\nlet replyBody = '';\n\nif (lowerMsg.includes('سعر') || lowerMsg.includes('تكلفة') || lowerMsg.includes('كم') || lowerMsg.includes('كلفة')) {\n  replyBody = `هلأ ${name}، والله الأسعار بتختلف حسب الطلب، بس خليني أوصلك لفريقنا وبيحكوا معك بالتفصيل وبيعطوك أحسن عرض إن شاء الله. 👌`;\n\n} else if (lowerMsg.includes('وقت') || lowerMsg.includes('متى') || lowerMsg.includes('موعد')) {\n  replyBody = `هلأ ${name}، المواعيد متاحة وبنسوي لك موعد على طول. فريقنا رح يتصل فيك خلال ساعة وبيرتبوا معك كل شي. 🗓️`;\n\n} else if (lowerMsg.includes('شكر') || lowerMsg.includes('تسلم') || lowerMsg.includes('ميرسي')) {\n  replyBody = `العفو ${name}، الله يسلمك! نحن هون لخدمتك دايماً، أي شي بتحتاجه ما تتردد. 🙏`;\n\n} else if (lowerMsg.includes('مشكل') || lowerMsg.includes('خطأ') || lowerMsg.includes('عطل')) {\n  replyBody = `يا ${name}، والله آسفين كثير على الإزعاج! فريق الدعم الفني رح يتواصل معك هلأ على طول وبيحلوا المشكلة إن شاء الله. ⚡`;\n\n} else {\n  replyBody = `أهلاً وسهلاً ${name}! 😊 وصلنا طلبك وشكراً كثير على تواصلك معنا. فريقنا رح يراجع الموضوع ويتصل فيك خلال وقت قصير إن شاء الله. ما تنسى تضغط الرابط تحت إذا بدك تحكي معنا مباشرة على الواتساب! 💬`;\n}\n\nconst whatsappNumber = phone.replace(/[^0-9]/g, '');\nconst waMessage = encodeURIComponent(`مرحباً، أنا ${name} وتواصلت معكم برقم ${customerId}`);\nconst waLink = `https://wa.me/${whatsappNumber}?text=${waMessage}`;\n\nreturn [{\n  json: {\n    ...$input.first().json,\n    replyBody,\n    waLink,\n    whatsappNumber\n  }\n}];"
+      },
+      "id": "build-reply",
+      "name": "بناء الرد السوري",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "=وصلنا طلبك يا {{ $json.name }} 😊",
+        "emailType": "html",
+        "message": "=<div dir='rtl' style='font-family:Tahoma,Arial,sans-serif;font-size:15px;color:#222;max-width:600px;margin:auto;padding:20px;border:1px solid #ddd;border-radius:8px;'>\n  <h2 style='color:#25D366;'>أهلاً وسهلاً {{ $json.name }}!</h2>\n  <p>{{ $json.replyBody }}</p>\n  <hr/>\n  <p>رقم طلبك: <strong>{{ $json.customerId }}</strong></p>\n  <a href='{{ $json.waLink }}' style='display:inline-block;background:#25D366;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-size:16px;margin-top:10px;'>💬 تحدث معنا على الواتساب</a>\n  <p style='margin-top:20px;color:#888;font-size:12px;'>هذه رسالة آلية - لا تحتاج للرد عليها</p>\n</div>",
+        "options": {}
+      },
+      "id": "send-email",
+      "name": "إرسال رد بالإيميل",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1120, 180],
+      "credentials": { "gmailOAuth2": { "id": "YOUR_GMAIL_CRED_ID", "name": "Gmail Account" } }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.whatsapp.com/send?phone={{ $json.whatsappNumber }}&text={{ $json.replyBody | urlencode }}",
+        "options": {}
+      },
+      "id": "whatsapp-redirect",
+      "name": "إشعار واتساب",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 420]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"message\": \"تم استلام طلبك بنجاح\",\n  \"customerId\": \"{{ $json.customerId }}\",\n  \"whatsappLink\": \"{{ $json.waLink }}\"\n}",
+        "options": { "responseCode": 200 }
+      },
+      "id": "success-response",
+      "name": "رد النجاح",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": false,\n  \"error\": \"{{ $json.message }}\"\n}",
+        "options": { "responseCode": 400 }
+      },
+      "id": "error-response",
+      "name": "رد الخطأ",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [460, 500]
+    }
+  ],
+  "connections": {
+    "استقبال البيانات": {
+      "main": [[{ "node": "التحقق وتنظيف البيانات", "type": "main", "index": 0 }]]
+    },
+    "التحقق وتنظيف البيانات": {
+      "main": [[{ "node": "حفظ بيانات العميل", "type": "main", "index": 0 }]],
+      "error": [[{ "node": "رد الخطأ", "type": "main", "index": 0 }]]
+    },
+    "حفظ بيانات العميل": {
+      "main": [[{ "node": "بناء الرد السوري", "type": "main", "index": 0 }]]
+    },
+    "بناء الرد السوري": {
+      "main": [
+        [
+          { "node": "إرسال رد بالإيميل", "type": "main", "index": 0 },
+          { "node": "إشعار واتساب", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "إرسال رد بالإيميل": {
+      "main": [[{ "node": "رد النجاح", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "tags": ["عملاء", "واتساب", "سوريا"],
+  "triggerCount": 0,
+  "updatedAt": "2026-04-10T00:00:00.000Z",
+  "versionId": "1"
+}
